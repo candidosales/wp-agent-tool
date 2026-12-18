@@ -15,6 +15,11 @@ const HIDDEN_FILE_DIRS: &[&str] = &["/etc", "/lib", "/usr/lib", "/usr/lib64", "/
 const SUSPICIOUS_EXE_PREFIXES: &[&str] = &["/tmp/", "/var/tmp/", "/dev/shm/"];
 const UPLOAD_PHP_EXTENSIONS: &[&str] = &["php", "phtml", "phar", "php5", "php7", "pht"];
 const MAX_LISTED: usize = 10;
+// index.php files plugins write into their uploads folders, matched byte for byte.
+const KNOWN_UPLOAD_STUBS: &[&str] = &[
+    // WPForms: wpforms_create_index_php_file() in includes/functions/filesystem-media.php
+    "<?php\nheader( $_SERVER['SERVER_PROTOCOL'] . ' 404 Not Found' );\nheader( 'Status: 404 Not Found' );\n",
+];
 
 pub struct CompromiseDiagnosis;
 
@@ -229,9 +234,24 @@ impl CompromiseDiagnosis {
             .is_some_and(|e| UPLOAD_PHP_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()))
     }
 
-    // Plugins drop `<?php // Silence is golden.` index.php files to block directory listing.
+    // Plugins drop index.php files that hold nothing but `<?php // Silence is golden.` to block
+    // directory listing, or a known stub that only answers 404. Any other code is flagged.
     fn is_silence_stub(path: &Path) -> bool {
         fs::metadata(path).is_ok_and(|m| m.len() < 200)
-            && fs::read_to_string(path).is_ok_and(|c| c.to_ascii_lowercase().contains("silence is golden"))
+            && fs::read_to_string(path).is_ok_and(|c| KNOWN_UPLOAD_STUBS.contains(&c.as_str()) || Self::only_silence_comment(&c))
+    }
+
+    fn only_silence_comment(code: &str) -> bool {
+        let c = code.trim();
+        let c = c.strip_prefix("<?php").unwrap_or(c).trim();
+        let c = c.strip_suffix("?>").unwrap_or(c).trim();
+        let text = if let Some(b) = c.strip_prefix("/*").and_then(|b| b.strip_suffix("*/")) {
+            b
+        } else if let Some(l) = c.strip_prefix("//").or_else(|| c.strip_prefix('#')).filter(|l| !l.contains('\n')) {
+            l
+        } else {
+            return false;
+        };
+        text.trim().trim_end_matches('.').eq_ignore_ascii_case("silence is golden")
     }
 }
