@@ -14,9 +14,12 @@ FROM debian:bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends procps gcc libc6-dev && rm -rf /var/lib/apt/lists/*
 COPY --from=build /usr/local/bin/wp-agent /usr/local/bin/wp-agent
 COPY e2e/compromise/rk_hook.c e2e/compromise/scenario.sh /e2e/
+# Byte-for-byte copy of the index.php WPForms writes to uploads/wpforms/cache.
+COPY e2e/compromise/wpforms-index.php /var/www/html/wp-content/uploads/wpforms/cache/index.php
 # Stub wp-cli (every call fails fast) and a minimal WordPress tree; only the
 # Compromise module's result matters here.
 RUN printf '#!/bin/sh\nexit 1\n' > /usr/local/bin/wp && chmod +x /usr/local/bin/wp \
  && mkdir -p /var/www/html/wp-content/uploads/2024/01 \
  && echo '<?php' > /var/www/html/wp-config.php \
- && echo '<?php // Silence is golden.' > /var/www/html/wp-content/uploads/index.php
+ && echo '<?php // Silence is golden.' > /var/www/html/wp-content/uploads/index.php \
+ && printf '<?php\n/* Silence is golden */\n?>\n' > /var/www/html/wp-content/uploads/2024/index.php
